@@ -259,7 +259,7 @@ expression is sent verbatim (unquoted) so the server's AST parser can
 interpret `AND` / `OR` / `NOT` / parentheses — a quoted phrase that embeds
 those keywords is treated as a literal phrase (MygramDB 1.8 or later). Pair with
 [`convertSearchExpression()`](#exported-functions) to preserve OR / grouping
-semantics that `search()`'s AND/NOT decomposition cannot express.
+semantics that `search()`'s AND/NOT decomposition cannot express. `maxQueryLength` is not checked before sending: how the server splits a raw expression into search text and terms depends on its parse path, so the server enforces the limit and answers `3005` when the expression is too long.
 
 **Parameters:**
 - `table` (string) - Table name (bare or `database.table`)

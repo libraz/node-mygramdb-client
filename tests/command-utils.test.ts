@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSearchCommand } from '../src/command-builder';
+import { buildSearchCommand, buildSearchRawCommand } from '../src/command-builder';
 import {
   calculateQueryExpressionLength,
   ensureQueryLengthWithinLimit,
@@ -199,5 +199,14 @@ describe('query length counting', () => {
     const highlight = { openTag: '<b>', closeTag: '</b>' };
     expect(() => buildSearchCommand('t', 'go', { highlight }, 8)).toThrow(InputValidationError);
     expect(() => buildSearchCommand('t', 'go', { highlight }, 9)).not.toThrow();
+  });
+});
+
+// The server enforces max_query_length on raw expressions (3005); the client
+// cannot count them the way the server's parse path does, so it sends them.
+describe('raw search length', () => {
+  it('builds a long raw expression without a length check', () => {
+    const raw = `(alpha OR beta) AND ${'x'.repeat(200)}`;
+    expect(buildSearchRawCommand('t', raw, {})).toContain(raw);
   });
 });
