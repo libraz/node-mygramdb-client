@@ -750,6 +750,7 @@ describe('Integration Tests', async () => {
   const serverVersion: ServerVersion = serverAvailable ? await readServerVersion() : [0, 0, 0];
   const isV19 = atLeastVersion(serverVersion, [1, 9, 0]);
   const isV110 = atLeastVersion(serverVersion, [1, 10, 0]);
+  const isV114 = atLeastVersion(serverVersion, [1, 14, 0]);
 
   // Against an arbitrary developer machine an absent server is a reason to skip.
   // Under the docker harness it is a failure: that harness booted a server and
@@ -1045,6 +1046,72 @@ describe('Integration Tests', async () => {
         await withConnectedClient(async (client) => {
           expect(order(await client.search(TABLE, '機械学習', { sortDesc: false }))).toEqual(['1', '5']);
           expect(order(await client.search(TABLE, '機械学習', { sortDesc: true }))).toEqual(['5', '1']);
+        });
+      });
+    });
+
+    // Five rows are visible: tech {1, 2, 4} and science {3, 5}, all with a
+    // non-NULL status.
+    describe.skipIf(!SEEDED || !isV114)('v1.14 queries without search text (seeded dataset)', () => {
+      const TABLE = 'testdb.articles';
+
+      const ids = (r: { results: { primaryKey: string }[] }): string[] => r.results.map((d) => d.primaryKey).sort();
+
+      it('a match-all search page agrees with a match-all count', async () => {
+        await withConnectedClient(async (client) => {
+          const total = await client.count(TABLE, '', { queryMode: 'matchAll' });
+          const page = await client.search(TABLE, '', { queryMode: 'matchAll', limit: 2 });
+          expect(total.count).toBe(5);
+          expect(page.totalCount).toBe(total.count);
+          expect(page.results.length).toBe(2);
+        });
+      });
+
+      it('match-all narrowed by a filter', async () => {
+        await withConnectedClient(async (client) => {
+          const res = await client.search(TABLE, '', { queryMode: 'matchAll', filters: { category: 'tech' } });
+          const count = await client.count(TABLE, '', { queryMode: 'matchAll', filters: { category: 'tech' } });
+          expect(ids(res)).toEqual(['1', '2', '4']);
+          expect(count.count).toBe(3);
+        });
+      });
+
+      it('IS NULL and IS NOT NULL split the rows', async () => {
+        await withConnectedClient(async (client) => {
+          const isNull = await client.count(TABLE, '', {
+            queryMode: 'matchAll',
+            filters: [{ column: 'status', op: 'IS NULL' }]
+          });
+          const isNotNull = await client.count(TABLE, '', {
+            queryMode: 'matchAll',
+            filters: [{ column: 'status', op: 'IS NOT NULL' }]
+          });
+          expect(isNull.count).toBe(0);
+          expect(isNotNull.count).toBe(5);
+        });
+      });
+
+      it('facets a filtered row set without search text', async () => {
+        await withConnectedClient(async (client) => {
+          const resp = await client.facet(TABLE, 'category', { filters: { status: '1' } });
+          expect(resp.results.map((v) => [v.value, v.count])).toEqual([['tech', 3]]);
+        });
+      });
+
+      it('a boolean count equals the boolean search total', async () => {
+        await withConnectedClient(async (client) => {
+          const search = await client.search(TABLE, 'ruby OR python', { queryMode: 'boolean' });
+          const count = await client.count(TABLE, 'ruby OR python', { queryMode: 'boolean' });
+          expect(search.totalCount).toBe(2);
+          expect(count.count).toBe(search.totalCount);
+        });
+      });
+
+      it('a ready server reports no readiness reason', async () => {
+        await withConnectedClient(async (client) => {
+          const info = await client.info();
+          expect(info.ready).toBe(true);
+          expect(info.readinessReason).toBeUndefined();
         });
       });
     });
