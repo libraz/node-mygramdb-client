@@ -9,7 +9,8 @@
 #   MYGRAM_E2E_SEEDED=1 yarn test:e2e
 #   docker compose -f tests/docker/docker-compose.yml down -v
 #
-# Override the server version with MYGRAMDB_VERSION (defaults to the v1.14 line).
+# Override the server version with MYGRAMDB_VERSION (defaults to 1.14.0), or the
+# whole image reference with MYGRAMDB_IMAGE (e.g. a local build).
 #
 # MygramDB v1.11 and later read column metadata from the binlog itself, so the
 # source must run with binlog_row_metadata=FULL; v1.12 also verifies log_bin=ON.
@@ -54,7 +55,7 @@ services:
       start_period: 30s
 
   mygramdb:
-    image: ghcr.io/libraz/mygram-db:${MYGRAMDB_VERSION:-1.14.0}
+    image: ${MYGRAMDB_IMAGE:-ghcr.io/libraz/mygram-db:${MYGRAMDB_VERSION:-1.14.0}}
     depends_on:
       mysql:
         condition: service_healthy
@@ -70,8 +71,8 @@ services:
     volumes:
       - ./mygramdb.yaml:/etc/mygramdb/config.yaml:ro
     ports:
-      - "${MYGRAM_PORT:-11016}:11016" # TCP protocol (used by the client)
-      - "${MYGRAM_HTTP_PORT:-18080}:8080" # HTTP API / health probes
+      - "127.0.0.1:${MYGRAM_PORT:-11016}:11016" # TCP protocol (used by the client)
+      - "127.0.0.1:${MYGRAM_HTTP_PORT:-18080}:8080" # HTTP API / health probes
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready || exit 1"]
       interval: 5s

@@ -44,6 +44,14 @@ to the `1.14.0` server image.
 - **`facet()` sends `andTerms`, `notTerms` and `filters` without a query.** They
   used to be dropped when `query` was empty.
 
+### Testing
+
+- The docker e2e stack defaults to the MygramDB 1.14.0 image, which is not
+  published yet; until it is, set `MYGRAMDB_IMAGE` to a local build. The image
+  reference, `MYGRAM_PORT` and `MYGRAM_HTTP_PORT` are taken from the
+  environment under the same names in every MygramDB client, and the server ports are published on
+  loopback only
+
 ## [1.7.1] - 2026-11-28
 
 Maintenance release. The build toolchain and development dependencies move to

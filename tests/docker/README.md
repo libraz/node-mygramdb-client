@@ -24,7 +24,8 @@ docker compose -f tests/docker/docker-compose.yml down -v
 
 | Variable             | Default           | Purpose                                                                              |
 | -------------------- | ----------------- | ------------------------------------------------------------------------------------ |
-| `MYGRAMDB_VERSION`   | `1.14.0`          | Server image tag (`ghcr.io/libraz/mygram-db:<tag>`; e.g. `1.8.0`, `latest`)          |
+| `MYGRAMDB_VERSION`   | `1.14.0`          | Server image tag (`ghcr.io/libraz/mygram-db:<tag>`; e.g. `1.8.0`, `latest`); `1.14.0` is not published yet, so point `MYGRAMDB_IMAGE` at a local build until it is |
+| `MYGRAMDB_IMAGE`     | `ghcr.io/libraz/mygram-db:$MYGRAMDB_VERSION` | Full server image reference, overriding `MYGRAMDB_VERSION` (e.g. a local build such as `mygramdb:1.14.0`) |
 | `DB_FLAVOR`          | `mysql`           | `mysql` or `mariadb`; selects the compose file and seed database                     |
 | `MYSQL_VERSION`      | `8.4`             | MySQL image tag (used when `DB_FLAVOR=mysql`)                                        |
 | `MARIADB_VERSION`    | `11.8`            | MariaDB image tag (used when `DB_FLAVOR=mariadb`)                                    |
