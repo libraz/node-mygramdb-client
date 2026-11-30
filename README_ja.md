@@ -7,7 +7,7 @@
 
 [MygramDB](https://github.com/libraz/mygram-db/) 用の Node.js クライアントライブラリです。MygramDB は MySQL レプリケーションに対応した高性能なインメモリ全文検索エンジンです。
 
-**対応サーバー:** MygramDB 1.6 以降に対応し、1.12.0 までのプロトコルを実装しています。サーバーは自身より新しいオプションを拒否し、古いサーバーの `ERROR` には数値コードが付きません。新しいサーバーを必要とするオプションは [API リファレンス](docs/ja/api-reference.md)に明記しています。
+**対応サーバー:** MygramDB 1.6 以降に対応し、1.14.0 までのプロトコルを実装しています。サーバーは自身より新しいオプションを拒否し、古いサーバーの `ERROR` には数値コードが付きません。新しいサーバーを必要とするオプションは [API リファレンス](docs/ja/api-reference.md)に明記しています。
 
 <img src="docs/images/request-path-ja.svg" alt="検索の呼び出しがアプリケーションからクライアントの検証とクォート処理を経て TCP で MygramDB サーバーに届き、応答がデコードされて戻る流れと、MySQL が binlog レプリケーションでサーバーを更新する関係を示した図です。" width="960">
 
@@ -185,17 +185,32 @@ for (const r of results.results) {
 
 `{}` を渡すと、サーバーのデフォルト設定（`<em>`/`</em>`、100 コードポイント、最大 3 フラグメント）でハイライトされます。
 
-### 比較フィルタ
+### フィルタ
 
-フィルタは `=`・`!=`・`<>`・`>`・`>=`・`<`・`<=` を受け付けます。1 つのカラムに 2 つの条件が必要な場合は配列形式を使います。
+フィルタは `=`・`!=`・`<>`・`>`・`>=`・`<`・`<=` に加え、値を取らない `IS NULL` と `IS NOT NULL` を受け付けます。1 つのカラムに 2 つの条件が必要な場合は配列形式を使います。
 
 ```typescript
 await client.search('products', 'laptop', {
   filters: [
     { column: 'price', op: '>=', value: '100' },
-    { column: 'price', op: '<=', value: '500' }
+    { column: 'price', op: '<=', value: '500' },
+    { column: 'discontinued_at', op: 'IS NULL' }
   ]
 });
+```
+
+### 検索語なしのクエリ
+
+`queryMode: 'matchAll'` は検索語を送らないので、`search()`・`count()`・`facet()` はフィルタが残すすべての行を対象にします。クエリには `''` を渡します。ほかのモードでは、空または空白だけのクエリは送信前に例外を投げます。
+
+```typescript
+const page = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: { status: 'published' },
+  sortColumn: 'published_at',
+  limit: 20
+});
+const { count } = await client.count('articles', '', { queryMode: 'matchAll', filters: { status: 'published' } });
 ```
 
 ### ファセット
@@ -288,7 +303,8 @@ try {
 ```typescript
 const info = await client.info();
 if (info.ready === false) {
-  // サーバーは起動しているが、まだクエリを処理できる状態ではない
+  // サーバーは起動しているが、まだクエリを処理できる状態ではない（例: "Initial load is in progress"）
+  console.log(info.readinessReason);
 }
 ```
 

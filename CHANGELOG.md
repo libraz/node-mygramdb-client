@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Tracks MygramDB **v1.14.0** and the client-facing changes of v1.13.0. Queries
+without search text, the `matchAll` query mode and presence filters need a
+v1.14.0 server; `readinessReason` needs v1.13.0. The e2e docker stack defaults
+to the `1.14.0` server image.
+
+### Added
+
+- **`queryMode: 'matchAll'`** sends `SEARCH`, `COUNT` or `FACET` with no search
+  text, covering every row the filters leave; `andTerms` act as the search
+  terms. The query must be `''`, and highlight, fuzzy or a `_score` sort is
+  refused before sending because each needs search text.
+- **`IS NULL` / `IS NOT NULL` filters** through the new
+  `PresenceFilterOperator` and `PresenceFilterCondition` types, in both the
+  record and the array form. They send no value token; a non-empty `value` is
+  refused before sending.
+- **`ServerInfo.readinessReason`** reports why the server is not ready, from the
+  `readiness_reason` line of `INFO`.
+
+### Changed
+
+- **An empty or whitespace-only query is refused before sending** by
+  `search()`, `searchWithHighlights()` and `count()` in the `literal` and
+  `boolean` modes, and a whitespace-only `facet()` query is refused too.
+  Whitespace is every code point the server tokenizer splits on, the same set
+  used for wire quoting. The server answered these with an error or searched
+  for the whitespace; list rows with `matchAll` instead.
+- **An unknown `queryMode`, or a comparison filter with no `value`, is refused
+  before sending.** An unknown mode used to be sent as literal text.
+
+### Fixed
+
+- **`facet()` sends the search text directly after the column.** It used to
+  prefix it with a `QUERY` token the server does not define, so the token was
+  searched for as part of the text.
+- **`facet()` sends `andTerms`, `notTerms` and `filters` without a query.** They
+  used to be dropped when `query` was empty.
+
 ## [1.7.1] - 2026-11-28
 
 Maintenance release. The build toolchain and development dependencies move to

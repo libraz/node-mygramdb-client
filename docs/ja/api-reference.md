@@ -134,7 +134,7 @@ async search(
 **戻り値:** SearchResponseに解決されるPromise
 
 **例外:**
-- `InputValidationError` - クエリに制御文字が含まれる、または設定した長さ制限を超えた場合
+- `InputValidationError` - クエリが空または空白のみ（`matchAll` モード以外）、制御文字を含む、または設定した長さ制限を超えた場合。いずれも送信前に投げます
 - `ConnectionError` - 接続されていない場合
 - `TimeoutError` - リクエストがタイムアウトした場合
 - `ProtocolError` - サーバーがエラーを返した場合
@@ -154,6 +154,14 @@ const results = await client.search('articles', 'golang tutorial', {
 console.log(`Found ${results.totalCount} results`);
 results.results.forEach((result) => {
   console.log(`ID: ${result.primaryKey}`);
+});
+
+// 検索語なしで行を一覧する（MygramDB 1.14 以降）
+const recent = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: [{ column: 'deleted_at', op: 'IS NULL' }],
+  sortColumn: 'created_at',
+  limit: 20,
 });
 ```
 
@@ -192,17 +200,17 @@ async count(
 ): Promise<CountResponse>
 ```
 
-ドキュメントのIDを取得せずに、マッチするドキュメント数をカウントします。
+ドキュメントのIDを取得せずに、マッチするドキュメント数をカウントします。[`search()`](#search) と同じクエリモードとフィルタを受け付けるので、`queryMode: 'matchAll'` を指定すると、検索語なしでフィルタが残す行を数えます。
 
 **パラメータ:**
 - `table` (string) - 検索対象のテーブル名
-- `query` (string) - 検索クエリテキスト
+- `query` (string) - 検索クエリテキスト（`matchAll` モードでは `''`）
 - `options` (CountOptions, オプション) - カウントオプション
 
 **戻り値:** CountResponseに解決されるPromise
 
 **例外:**
-- `InputValidationError` - クエリに制御文字が含まれる、または設定した長さ制限を超えた場合
+- `InputValidationError` - クエリが空または空白のみ（`matchAll` モード以外）、制御文字を含む、または設定した長さ制限を超えた場合。いずれも送信前に投げます
 - `ConnectionError` - 接続されていない場合
 - `TimeoutError` - リクエストがタイムアウトした場合
 - `ProtocolError` - サーバーがエラーを返した場合
@@ -213,6 +221,12 @@ const count = await client.count('articles', 'machine learning', {
   filters: { status: '1' },
 });
 console.log(`Total matches: ${count.count}`);
+
+// カラムに値を持たない行（MygramDB 1.14 以降）
+const missing = await client.count('articles', '', {
+  queryMode: 'matchAll',
+  filters: { published_at: { op: 'IS NULL' } },
+});
 ```
 
 ### searchRaw()
@@ -274,7 +288,7 @@ async facet(
 ): Promise<FacetResponse>
 ```
 
-フィルタ列の distinct な値とそのドキュメント件数を集計します。`query` を指定しない場合はテーブル全体を集計し、`query`（および任意の `andTerms`/`notTerms`/`filters` による絞り込み）を指定するとマッチしたドキュメントに範囲を絞ります。
+フィルタ列の distinct な値とそのドキュメント件数を集計します。`query` を指定しない場合は検索語を送らず、`andTerms`/`notTerms`/`filters` による絞り込みが残すすべての行を集計します。`query` を指定すると、さらにマッチしたドキュメントに範囲を絞ります。空白だけの `query` は送信前に拒否します。
 
 **パラメータ:**
 - `table` (string) - テーブル名（bare または `database.table`）
@@ -284,7 +298,7 @@ async facet(
 **戻り値:** FacetResponseに解決されるPromise
 
 **例外:**
-- `InputValidationError` - 引数に制御文字が含まれる、またはクエリが設定した長さ制限を超えた場合
+- `InputValidationError` - クエリが空白のみ、引数に制御文字が含まれる、またはクエリが設定した長さ制限を超えた場合
 - `ConnectionError` - 接続されていない場合
 - `TimeoutError` - リクエストがタイムアウトした場合
 - `ProtocolError` - サーバーがエラーを返した場合
@@ -832,13 +846,16 @@ interface SearchOptions {
 ### QueryMode
 
 ```typescript
-type QueryMode = 'literal' | 'boolean';
+type QueryMode = 'literal' | 'boolean' | 'matchAll';
 ```
 
 サーバーが検索テキストをどう解釈するかを指定します（MygramDB 1.9 以降）。
 
 - `literal`（デフォルト） - テキストをフレーズとして扱います。`AND`・`OR`・`NOT` などの予約語、グループ化の括弧、バックスラッシュはクォートされ、通常の文字としてマッチします。
 - `boolean` - テキストを式として扱い、サーバーの式パーサに渡します。`AND`/`OR`/`NOT` と括弧は演算子として解釈されます。
+- `matchAll`（MygramDB 1.14 以降） - 検索語を送りません。インデックス済みの全行をフィルタで絞り、`notTerms` にマッチする行を除いたものが対象で、`andTerms` が検索語として働きます。クエリは `''` でなければなりません。ハイライト・あいまい検索・`_score` ソートは検索語を必要とするため、これらを伴う match-all 検索は送信前に `InputValidationError` を投げます。
+
+`literal` と `boolean` モードでは、空のクエリやサーバーのトークナイザが区切る空白（ASCII と Unicode の `White_Space`）だけのクエリは、送信前に `InputValidationError` を投げます。行を一覧するときは `matchAll` を使います。
 
 どのインターフェースでも既定は literal です。そのため `alpha AND beta` の意味は、TCP・HTTP・型付きクライアントのどれに移しても変わりません。式にフィルタ・ソート・あいまい検索・ハイライトを組み合わせられるのが boolean モードです。[`searchRaw()`](#searchraw) は式のみを扱う簡潔なエントリポイントのままで、これらの句は受け付けません。
 
@@ -851,14 +868,25 @@ await client.search('articles', 'alpha AND (xqz OR jkv)', {
   queryMode: 'boolean',
   filters: { status: 'published' }
 });
+
+// 公開済みの全行を新しい順に
+await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: { status: 'published' },
+  sortColumn: 'published_at'
+});
 ```
 
 ### FilterSpec
 
 ```typescript
 type FilterOperator = '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=';
+type PresenceFilterOperator = 'IS NULL' | 'IS NOT NULL';
 
-type FilterValue = string | { op: FilterOperator; value: string };
+type FilterValue =
+  | string
+  | { op: FilterOperator; value: string }
+  | { op: PresenceFilterOperator; value?: '' };
 
 interface FilterCondition {
   column: string;
@@ -866,10 +894,18 @@ interface FilterCondition {
   value: string;
 }
 
-type FilterSpec = Record<string, FilterValue> | FilterCondition[];
+interface PresenceFilterCondition {
+  column: string;
+  op: PresenceFilterOperator;
+  value?: '';           // 省略する。それ以外の値は拒否される
+}
+
+type FilterSpec = Record<string, FilterValue> | Array<FilterCondition | PresenceFilterCondition>;
 ```
 
 FILTER 句は2つの形式を受け付けます。レコード形式はカラム名をキーとし、1カラムにつき1条件までです。範囲指定のように1つのカラムへ2つの条件を課す場合は配列形式を使います。`=` 以外の比較演算子には MygramDB 1.9 以降が必要です。
+
+`IS NULL` と `IS NOT NULL`（MygramDB 1.14 以降）は値トークンを送りません。`IS NULL` はカラムに値を保持していない行にマッチし、取り込み時に変換できなかった値もこれに含まれます。`IS NOT NULL` はそれ以外の行にマッチします。空でない `value` を渡した存在条件は、送信前に `InputValidationError` を投げます。
 
 ```typescript
 // 等価比較（すべてのMygramDBバージョン）
@@ -883,6 +919,10 @@ filters: [
   { column: 'price', op: '>=', value: '100' },
   { column: 'price', op: '<=', value: '500' }
 ]
+
+// 存在条件
+filters: [{ column: 'deleted_at', op: 'IS NULL' }]
+filters: { published_at: { op: 'IS NOT NULL' } }
 ```
 
 ### SearchRawOptions
@@ -1035,7 +1075,7 @@ MygramDB 1.10 以降のサーバーが送出しうる数値エラーコードで
 | 3008 / 3009 | `QueryInvalidLimit` / `QueryInvalidOffset` | `limit` または `offset` が範囲外 |
 | 4007 | `TableNotFound` | 未知のテーブル |
 | 6028 | `ServerLoading` | ダンプ読み込み中で一時的に利用不可 |
-| 6029 | `ServerNotReady` | 要求された操作を提供できる状態にない |
+| 6029 | `ServerNotReady` | テーブルが同期中、または初期データが未ロード（後者は MygramDB 1.13 以降） |
 | 6030 | `ServerBusy` | レート制限、または長時間処理がテーブルを保持中 |
 
 コードの集合をハードコードせずに分類できるヘルパーが3つあります。
@@ -1061,10 +1101,11 @@ interface ServerInfo {
   tables: string[];           // テーブル名のリスト
   dataInitialized?: boolean;  // 設定済み全テーブルの初期ロードが完了したか（MygramDB 1.10+）
   ready?: boolean;            // クエリを処理できる状態か（MygramDB 1.10+）
+  readinessReason?: string;   // レディでない理由（MygramDB 1.13+）
 }
 ```
 
-`dataInitialized` と `ready` は HTTP ヘルスエンドポイントと同じ入力から評価されます。そのため TCP のみの構成でも、HTTP をポーリングせずにトラフィックを制御できます。サーバーがこれらを報告しない場合はどちらも `undefined` です。
+`dataInitialized` と `ready` は HTTP ヘルスエンドポイントと同じ入力から評価されます。そのため TCP のみの構成でも、HTTP をポーリングせずにトラフィックを制御できます。サーバーがこれらを報告しない場合はどちらも `undefined` です。`readinessReason` はサーバーがレディでない間だけ設定され、`/health/ready` の `reason` と同じ文言（`Initial load is in progress` など）が入ります。
 
 ### ReplicationStatus
 

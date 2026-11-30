@@ -147,7 +147,7 @@ automatically so they reach the server as a single phrase token; use
 **Returns:** Promise resolving to SearchResponse
 
 **Throws:**
-- `InputValidationError` - If the query contains control characters or exceeds the configured length limit
+- `InputValidationError` - If the query is empty or only whitespace (outside `matchAll` mode), contains control characters or exceeds the configured length limit, before anything is sent
 - `ConnectionError` - If not connected
 - `TimeoutError` - If request times out
 - `ProtocolError` - If server returns an error
@@ -167,6 +167,14 @@ const results = await client.search('articles', 'golang tutorial', {
 console.log(`Found ${results.totalCount} results`);
 results.results.forEach((result) => {
   console.log(`ID: ${result.primaryKey}`);
+});
+
+// List rows without search text (MygramDB 1.14 or later)
+const recent = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: [{ column: 'deleted_at', op: 'IS NULL' }],
+  sortColumn: 'created_at',
+  limit: 20,
 });
 ```
 
@@ -205,17 +213,19 @@ async count(
 ): Promise<CountResponse>
 ```
 
-Counts matching documents without retrieving their IDs.
+Counts matching documents without retrieving their IDs. It takes the same
+query modes and filters as [`search()`](#search), so `queryMode: 'matchAll'`
+counts the rows the filters leave without search text.
 
 **Parameters:**
 - `table` (string) - Name of the table to search
-- `query` (string) - Search query text
+- `query` (string) - Search query text (`''` in `matchAll` mode)
 - `options` (CountOptions, optional) - Count options
 
 **Returns:** Promise resolving to CountResponse
 
 **Throws:**
-- `InputValidationError` - If the query contains control characters or exceeds the configured length limit
+- `InputValidationError` - If the query is empty or only whitespace (outside `matchAll` mode), contains control characters or exceeds the configured length limit, before anything is sent
 - `ConnectionError` - If not connected
 - `TimeoutError` - If request times out
 - `ProtocolError` - If server returns an error
@@ -226,6 +236,12 @@ const count = await client.count('articles', 'machine learning', {
   filters: { status: '1' },
 });
 console.log(`Total matches: ${count.count}`);
+
+// Rows with no stored value for the column (MygramDB 1.14 or later)
+const missing = await client.count('articles', '', {
+  queryMode: 'matchAll',
+  filters: { published_at: { op: 'IS NULL' } },
+});
 ```
 
 ### searchRaw()
@@ -295,9 +311,10 @@ async facet(
 ```
 
 Aggregates the distinct values of a filter column with their document counts.
-With no `query`, the aggregation spans the whole table; with a `query` (and
-optional `andTerms`/`notTerms`/`filters` refinements), it is scoped to the
-matching documents.
+With no `query`, no search text is sent and the aggregation spans every row
+that the `andTerms`/`notTerms`/`filters` refinements leave; with a `query`, it
+is scoped to the matching documents as well. A `query` made only of whitespace
+is refused before sending.
 
 **Parameters:**
 - `table` (string) - Table name (bare or `database.table`)
@@ -307,7 +324,7 @@ matching documents.
 **Returns:** Promise resolving to FacetResponse
 
 **Throws:**
-- `InputValidationError` - If an argument contains control characters or the query exceeds the configured length limit
+- `InputValidationError` - If the query is only whitespace, an argument contains control characters or the query exceeds the configured length limit
 - `ConnectionError` - If not connected
 - `TimeoutError` - If request times out
 - `ProtocolError` - If server returns an error
@@ -870,7 +887,7 @@ interface SearchOptions {
 ### QueryMode
 
 ```typescript
-type QueryMode = 'literal' | 'boolean';
+type QueryMode = 'literal' | 'boolean' | 'matchAll';
 ```
 
 How the server interprets the search text (MygramDB 1.9 or later):
@@ -880,6 +897,17 @@ How the server interprets the search text (MygramDB 1.9 or later):
   ordinary characters.
 - `boolean` — the text is an expression, handed to the server's expression
   parser so `AND`/`OR`/`NOT` and parentheses are operators.
+- `matchAll` (MygramDB 1.14 or later) — no search text is sent. The query
+  covers every indexed row narrowed by the filters, with rows matching a
+  `notTerms` entry removed, and `andTerms` act as the search terms. The query
+  must be `''`. Highlighting, fuzzy matching and a `_score` sort need search
+  text, so a match-all search carrying any of them throws
+  `InputValidationError` before anything is sent.
+
+In `literal` and `boolean` modes a query that is empty or made only of
+whitespace (ASCII or Unicode `White_Space`, as the server tokenizes it) throws
+`InputValidationError` before anything is sent; list rows with `matchAll`
+instead.
 
 Literal is the default on every surface, so `alpha AND beta` keeps its meaning
 when an application moves between the TCP, HTTP and typed clients. Boolean mode
@@ -896,14 +924,25 @@ await client.search('articles', 'alpha AND (xqz OR jkv)', {
   queryMode: 'boolean',
   filters: { status: 'published' }
 });
+
+// Every published row, newest first
+await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: { status: 'published' },
+  sortColumn: 'published_at'
+});
 ```
 
 ### FilterSpec
 
 ```typescript
 type FilterOperator = '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=';
+type PresenceFilterOperator = 'IS NULL' | 'IS NOT NULL';
 
-type FilterValue = string | { op: FilterOperator; value: string };
+type FilterValue =
+  | string
+  | { op: FilterOperator; value: string }
+  | { op: PresenceFilterOperator; value?: '' };
 
 interface FilterCondition {
   column: string;
@@ -911,13 +950,25 @@ interface FilterCondition {
   value: string;
 }
 
-type FilterSpec = Record<string, FilterValue> | FilterCondition[];
+interface PresenceFilterCondition {
+  column: string;
+  op: PresenceFilterOperator;
+  value?: '';           // Omit; any other value is refused
+}
+
+type FilterSpec = Record<string, FilterValue> | Array<FilterCondition | PresenceFilterCondition>;
 ```
 
 FILTER clauses accept two shapes. The record form is keyed by column and holds
 at most one condition per column; the array form is required when one column
 carries two conditions, such as a bounded range. Comparison operators other than
 `=` require MygramDB 1.9 or later.
+
+`IS NULL` and `IS NOT NULL` (MygramDB 1.14 or later) send no value token. `IS
+NULL` matches rows that store no value for the column, including values that
+could not be converted at ingest; `IS NOT NULL` matches the rest. A presence
+condition given a non-empty `value` throws `InputValidationError` before
+anything is sent.
 
 ```typescript
 // Equality (every MygramDB version)
@@ -931,6 +982,10 @@ filters: [
   { column: 'price', op: '>=', value: '100' },
   { column: 'price', op: '<=', value: '500' }
 ]
+
+// Presence
+filters: [{ column: 'deleted_at', op: 'IS NULL' }]
+filters: { published_at: { op: 'IS NOT NULL' } }
 ```
 
 ### SearchRawOptions
@@ -1097,7 +1152,7 @@ The ones a client branches on most often:
 | 3008 / 3009 | `QueryInvalidLimit` / `QueryInvalidOffset` | `limit` or `offset` out of range |
 | 4007 | `TableNotFound` | Unknown table |
 | 6028 | `ServerLoading` | Temporarily unavailable while loading a dump |
-| 6029 | `ServerNotReady` | Not ready to serve the requested operation |
+| 6029 | `ServerNotReady` | The table is synchronizing or, from MygramDB 1.13, has no initial data yet |
 | 6030 | `ServerBusy` | Rate limited, or a long operation holds the table |
 
 Three helpers classify a code without hard-coding the sets:
@@ -1123,12 +1178,15 @@ interface ServerInfo {
   tables: string[];           // List of table names
   dataInitialized?: boolean;  // Every configured table finished its initial load (MygramDB 1.10+)
   ready?: boolean;            // Ready to serve queries (MygramDB 1.10+)
+  readinessReason?: string;   // Why the server is not ready (MygramDB 1.13+)
 }
 ```
 
 `dataInitialized` and `ready` are evaluated from the same inputs as the HTTP
 health endpoint, so a TCP-only deployment can gate traffic without polling HTTP.
-Both are `undefined` when the server does not report them.
+Both are `undefined` when the server does not report them. `readinessReason`
+is present only while the server is not ready, and carries the same text as the
+`reason` of `/health/ready`, such as `Initial load is in progress`.
 
 ### ReplicationStatus
 

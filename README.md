@@ -7,7 +7,7 @@
 
 Node.js client library for [MygramDB](https://github.com/libraz/mygram-db/) — a high-performance in-memory full-text search engine with MySQL replication support.
 
-**Server compatibility:** MygramDB 1.6 or later, with the protocol implemented through 1.12.0. A server rejects options it predates, and an older server's `ERROR` frames carry no numeric code; the [API reference](docs/en/api-reference.md) marks each option that needs a newer server.
+**Server compatibility:** MygramDB 1.6 or later, with the protocol implemented through 1.14.0. A server rejects options it predates, and an older server's `ERROR` frames carry no numeric code; the [API reference](docs/en/api-reference.md) marks each option that needs a newer server.
 
 <img src="docs/images/request-path.svg" alt="A search call passing from the application through the client's validation and wire-quoting steps to the MygramDB server over TCP, with the response decoded on the way back and MySQL feeding the server through binlog replication." width="960">
 
@@ -203,18 +203,36 @@ for (const r of results.results) {
 Pass an empty `{}` to enable highlighting with server defaults
 (`<em>`/`</em>`, 100 code points, up to 3 fragments).
 
-### Comparison Filters
+### Filters
 
-Filters accept `=`, `!=`, `<>`, `>`, `>=`, `<` and `<=`. Use the array form when
-one column needs two conditions:
+Filters accept `=`, `!=`, `<>`, `>`, `>=`, `<` and `<=`, plus `IS NULL` and
+`IS NOT NULL`, which take no value. Use the array form when one column needs
+two conditions:
 
 ```typescript
 await client.search('products', 'laptop', {
   filters: [
     { column: 'price', op: '>=', value: '100' },
-    { column: 'price', op: '<=', value: '500' }
+    { column: 'price', op: '<=', value: '500' },
+    { column: 'discontinued_at', op: 'IS NULL' }
   ]
 });
+```
+
+### Queries Without Search Text
+
+`queryMode: 'matchAll'` sends no search text, so `search()`, `count()` and
+`facet()` cover every row the filters leave. Pass `''` as the query. In the other
+modes an empty or whitespace-only query throws before anything is sent.
+
+```typescript
+const page = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: { status: 'published' },
+  sortColumn: 'published_at',
+  limit: 20
+});
+const { count } = await client.count('articles', '', { queryMode: 'matchAll', filters: { status: 'published' } });
 ```
 
 ### Facets
@@ -321,7 +339,8 @@ try {
 ```typescript
 const info = await client.info();
 if (info.ready === false) {
-  // the server is up but not yet serving queries
+  // the server is up but not yet serving queries, e.g. "Initial load is in progress"
+  console.log(info.readinessReason);
 }
 ```
 
