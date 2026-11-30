@@ -1,8 +1,10 @@
 /**
  * Integration tests for MygramDB client against a real server
  *
- * These tests require a running MygramDB server on localhost:11016.
- * Tests are skipped if the server is not available.
+ * The suite is opt-in: it runs only with MYGRAM_E2E=1 (or MYGRAM_E2E_SEEDED=1,
+ * which tests/docker/run-e2e.sh sets for the server it starts). Without the gate
+ * every test is skipped before any connection is attempted. Once the gate is
+ * open, MYGRAM_PORT must name the server under test; there is no default port.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -16,7 +18,6 @@ import { convertSearchExpression, simplifySearchExpression } from '../src/search
 import type { ClientConfig } from '../src/types';
 
 const TEST_HOST = process.env.MYGRAM_HOST || '127.0.0.1';
-const TEST_PORT = parseInt(process.env.MYGRAM_PORT || '11016', 10);
 
 /**
  * Set to `1` by tests/docker/run-e2e.sh, which boots a server seeded with the
@@ -24,6 +25,18 @@ const TEST_PORT = parseInt(process.env.MYGRAM_PORT || '11016', 10);
  * result sets; against an arbitrary developer server these are skipped.
  */
 const SEEDED = process.env.MYGRAM_E2E_SEEDED === '1';
+
+/**
+ * The suite sends administrative and state-changing commands, so it never runs
+ * against whatever happens to listen; the docker harness opens the gate itself.
+ */
+const E2E_ENABLED = SEEDED || process.env.MYGRAM_E2E === '1';
+
+/** Port of the server under test; required once the gate is open. */
+const TEST_PORT = Number.parseInt(process.env.MYGRAM_PORT ?? '', 10);
+if (E2E_ENABLED && !(TEST_PORT > 0)) {
+  throw new Error('MYGRAM_PORT must name the TCP port of the server under test; there is no default');
+}
 
 /**
  * Administrative token, exported by tests/docker/run-e2e.sh only when the server
@@ -728,6 +741,10 @@ function atLeastVersion(version: ServerVersion, minimum: ServerVersion): boolean
 }
 
 describe('Integration Tests', async () => {
+  if (!E2E_ENABLED) {
+    it.skip('e2e suite is opt-in: set MYGRAM_E2E=1 and MYGRAM_PORT to run it', () => {});
+    return;
+  }
   const serverAvailable = await isServerAvailable();
   const nativeWorking = serverAvailable ? await isNativeClientWorking() : false;
   const serverVersion: ServerVersion = serverAvailable ? await readServerVersion() : [0, 0, 0];

@@ -16,8 +16,19 @@ Equivalent manual steps:
 
 ```bash
 docker compose -f tests/docker/docker-compose.yml up -d --wait
-MYGRAM_E2E_SEEDED=1 yarn test:e2e
+MYGRAM_E2E_SEEDED=1 MYGRAM_PORT=11016 yarn test:e2e
 docker compose -f tests/docker/docker-compose.yml down -v
+```
+
+`yarn test`, `yarn test:e2e` and `yarn test:all` skip `tests/e2e.test.ts` without
+connecting anywhere: the suite sends administrative and state-changing commands,
+so it runs only when `MYGRAM_E2E_SEEDED=1` (set by `run-e2e.sh`) or
+`MYGRAM_E2E=1` says which server it may use. `MYGRAM_PORT` has no default: an e2e
+run without it fails rather than reaching whatever listens on a well-known port.
+To run the suite against a server you started yourself, unseeded:
+
+```bash
+MYGRAM_E2E=1 MYGRAM_PORT=<port> MYGRAM_ADMIN_TOKEN=<token> yarn test:e2e
 ```
 
 ## Knobs (environment variables)

@@ -51,6 +51,10 @@ to the `1.14.0` server image.
   reference, `MYGRAM_PORT` and `MYGRAM_HTTP_PORT` are taken from the
   environment under the same names in every MygramDB client, and the server ports are published on
   loopback only
+- The e2e suite is opt-in: `tests/e2e.test.ts` runs only with `MYGRAM_E2E=1` or
+  `MYGRAM_E2E_SEEDED=1` (set by `tests/docker/run-e2e.sh`), so `yarn test:e2e`
+  and `yarn test:all` no longer connect to whatever server listens on the
+  default port. An e2e run must set `MYGRAM_PORT`; there is no default port
 
 ## [1.7.1] - 2026-11-28
 
