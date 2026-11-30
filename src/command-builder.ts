@@ -12,6 +12,9 @@ import {
   ensureSafeIdentifier,
   ensureSafeStringArray,
   escapeQueryString,
+  isBlankQuery,
+  isPresenceOperator,
+  type NormalizedFilter,
   normalizeFilters,
   quoteCommandArgument,
   validateFacetColumn,
@@ -19,51 +22,71 @@ import {
   validateHighlight
 } from './command-utils.js';
 import { InputValidationError } from './errors.js';
-import type {
-  CountOptions,
-  FacetOptions,
-  FilterCondition,
-  QueryMode,
-  SearchOptions,
-  SearchRawOptions
-} from './types.js';
+import type { CountOptions, FacetOptions, QueryMode, SearchOptions, SearchRawOptions } from './types.js';
 
 /**
- * Render the search text for the requested query mode.
+ * Render the search text for the requested query mode as wire tokens.
  *
  * Literal mode routes through {@link escapeQueryString}, which quotes reserved
  * words, whitespace and grouping characters so user text is matched as a
  * phrase. Boolean mode sends the expression verbatim so the server's AST parser
  * sees the `AND`/`OR`/`NOT` operators and parentheses, and only rejects control
- * characters. Mirrors the C++ client's `Search` with `SearchOptions::query_mode`
- * (MygramDB v1.9+).
+ * characters. Match-all mode sends no token and requires an empty query; the
+ * other modes refuse a query that is empty or only whitespace. Mirrors the C++
+ * client's `Search` with `SearchOptions::query_mode`.
  *
  * @param {string} query - Raw search text
  * @param {QueryMode} queryMode - Requested interpretation
  * @param {string} fieldName - Field name for clearer error messages
- * @returns {string} Wire representation of the search text
- * @throws {InputValidationError} When boolean mode is given an empty expression
+ * @returns {string[]} Zero or one wire token
+ * @throws {InputValidationError} When the query does not fit its mode
  */
-function renderSearchText(query: string, queryMode: QueryMode, fieldName: string): string {
-  if (queryMode !== 'boolean') {
-    return escapeQueryString(query, fieldName);
+function renderSearchText(query: string, queryMode: QueryMode, fieldName: string): string[] {
+  if (queryMode === 'matchAll') {
+    if (query !== '') {
+      throw new InputValidationError(`Input for ${fieldName} must be empty in matchAll query mode`);
+    }
+    return [];
   }
-  if (query === '') {
-    throw new InputValidationError(`Input for ${fieldName} must not be empty in boolean query mode`);
+  if (queryMode !== 'literal' && queryMode !== 'boolean') {
+    throw new InputValidationError(`Invalid query mode "${queryMode}": must be one of literal, boolean, matchAll`);
   }
-  return ensureSafeCommandValue(query, fieldName);
+  if (isBlankQuery(query)) {
+    throw new InputValidationError(
+      `Input for ${fieldName} must not be empty or whitespace only; use the matchAll query mode to list rows`
+    );
+  }
+  return [queryMode === 'boolean' ? ensureSafeCommandValue(query, fieldName) : escapeQueryString(query, fieldName)];
 }
 
 /**
- * Append one `FILTER <column> <op> <value>` clause per condition.
+ * Append the AND and NOT terms, then one `FILTER <column> <op> <value>` clause
+ * per condition; `IS NULL` and `IS NOT NULL` carry no value token.
  *
  * @param {string[]} parts - Command token list to append to
- * @param {FilterCondition[]} filters - Normalized conditions
+ * @param {string[]} andTerms - Validated AND terms
+ * @param {string[]} notTerms - Validated NOT terms
+ * @param {NormalizedFilter[]} filters - Normalized conditions
  * @returns {void}
  */
-function appendFilterClauses(parts: string[], filters: FilterCondition[]): void {
+function appendTermsAndFilters(
+  parts: string[],
+  andTerms: string[],
+  notTerms: string[],
+  filters: NormalizedFilter[]
+): void {
+  andTerms.forEach((term) => {
+    parts.push('AND', escapeQueryString(term, 'andTerms'));
+  });
+  notTerms.forEach((term) => {
+    parts.push('NOT', escapeQueryString(term, 'notTerms'));
+  });
   filters.forEach(({ column, op, value }) => {
-    parts.push('FILTER', column, op ?? '=', escapeQueryString(value, `filters.${column}.value`));
+    if (isPresenceOperator(op)) {
+      parts.push('FILTER', column, op);
+    } else {
+      parts.push('FILTER', column, op, escapeQueryString(value, `filters.${column}.value`));
+    }
   });
 }
 
@@ -125,13 +148,16 @@ export function buildSearchCommand(
   } = options;
 
   const safeTable = ensureSafeIdentifier(table, 'table');
-  const safeQuery = renderSearchText(query, queryMode, 'query');
+  const searchText = renderSearchText(query, queryMode, 'query');
   ensureSafeStringArray(andTerms, 'andTerms');
   ensureSafeStringArray(notTerms, 'notTerms');
   const safeFilters = normalizeFilters(filters);
   const safeSortColumn = sortColumn ? ensureSafeIdentifier(sortColumn, 'sortColumn') : '';
   validateFuzzy(fuzzy);
   validateHighlight(highlight);
+  if (queryMode === 'matchAll' && (highlight || fuzzy > 0 || safeSortColumn === '_score')) {
+    throw new InputValidationError('HIGHLIGHT, FUZZY and SORT _score require search text');
+  }
 
   ensureQueryLengthWithinLimit(
     {
@@ -144,15 +170,8 @@ export function buildSearchCommand(
     maxQueryLength
   );
 
-  const parts: string[] = ['SEARCH', safeTable, safeQuery];
-
-  andTerms.forEach((term) => {
-    parts.push('AND', escapeQueryString(term, 'andTerms'));
-  });
-  notTerms.forEach((term) => {
-    parts.push('NOT', escapeQueryString(term, 'notTerms'));
-  });
-  appendFilterClauses(parts, safeFilters);
+  const parts: string[] = ['SEARCH', safeTable, ...searchText];
+  appendTermsAndFilters(parts, andTerms, notTerms, safeFilters);
 
   if (safeSortColumn) {
     parts.push('SORT', safeSortColumn, sortDesc ? 'DESC' : 'ASC');
@@ -251,7 +270,7 @@ export function buildCountCommand(table: string, query: string, options: CountOp
   const { queryMode = 'literal', andTerms = [], notTerms = [], filters } = options;
 
   const safeTable = ensureSafeIdentifier(table, 'table');
-  const safeQuery = renderSearchText(query, queryMode, 'query');
+  const searchText = renderSearchText(query, queryMode, 'query');
   ensureSafeStringArray(andTerms, 'andTerms');
   ensureSafeStringArray(notTerms, 'notTerms');
   const safeFilters = normalizeFilters(filters);
@@ -267,22 +286,16 @@ export function buildCountCommand(table: string, query: string, options: CountOp
     maxQueryLength
   );
 
-  const parts: string[] = ['COUNT', safeTable, safeQuery];
-  andTerms.forEach((term) => {
-    parts.push('AND', escapeQueryString(term, 'andTerms'));
-  });
-  notTerms.forEach((term) => {
-    parts.push('NOT', escapeQueryString(term, 'notTerms'));
-  });
-  appendFilterClauses(parts, safeFilters);
+  const parts: string[] = ['COUNT', safeTable, ...searchText];
+  appendTermsAndFilters(parts, andTerms, notTerms, safeFilters);
   return parts.join(' ');
 }
 
 /**
  * Build a `FACET` command line.
  *
- * When `options.query` is empty, the FACET command is emitted without a
- * `QUERY` clause, returning facet values across the entire table.
+ * The search text follows the column; an empty `options.query` sends none, so
+ * the facet covers every row the AND/NOT/FILTER clauses leave.
  *
  * @param {string} table - Table name
  * @param {string} column - Column name to aggregate
@@ -300,6 +313,7 @@ export function buildFacetCommand(
 
   const safeTable = ensureSafeIdentifier(table, 'table');
   validateFacetColumn(column);
+  const searchText = query === '' ? [] : renderSearchText(query, queryMode, 'query');
   ensureSafeStringArray(andTerms, 'andTerms');
   ensureSafeStringArray(notTerms, 'notTerms');
   const safeFilters = normalizeFilters(filters);
@@ -314,19 +328,8 @@ export function buildFacetCommand(
     maxQueryLength
   );
 
-  const parts: string[] = ['FACET', safeTable, column];
-
-  if (query !== '') {
-    parts.push('QUERY', renderSearchText(query, queryMode, 'query'));
-    andTerms.forEach((term) => {
-      parts.push('AND', escapeQueryString(term, 'andTerms'));
-    });
-    notTerms.forEach((term) => {
-      parts.push('NOT', escapeQueryString(term, 'notTerms'));
-    });
-    appendFilterClauses(parts, safeFilters);
-  }
-
+  const parts: string[] = ['FACET', safeTable, column, ...searchText];
+  appendTermsAndFilters(parts, andTerms, notTerms, safeFilters);
   appendLimitOffset(parts, limit, offset);
 
   return parts.join(' ');

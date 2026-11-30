@@ -317,7 +317,7 @@ describe('MygramClient.facet', () => {
     ]);
   });
 
-  it('emits QUERY/AND/NOT/FILTER/LIMIT in order when scoped', async () => {
+  it('emits search text/AND/NOT/FILTER/LIMIT in order when scoped', async () => {
     const { client, socket } = createConnectedClient();
     await client.connect();
     const promise = client.facet('articles', 'category', {
@@ -331,11 +331,9 @@ describe('MygramClient.facet', () => {
     const command = (socket.write as MockInstance).mock.calls[0][0] as string;
     expect(command).toContain('FACET articles category');
     // Multi-word query text is quoted so it reaches the server as one token.
-    expect(command).toContain('QUERY "machine learning"');
-    expect(command).toContain('AND python');
-    expect(command).toContain('NOT draft');
-    expect(command).toContain('FILTER status = 1');
-    expect(command.trimEnd()).toMatch(/LIMIT 10$/);
+    expect(command).toBe(
+      'FACET articles category "machine learning" AND python NOT draft FILTER status = 1 LIMIT 10\r\n'
+    );
 
     socket.emit('data', 'OK FACET 1\r\nai\t5\r\n\r\n');
     await promise;
@@ -512,12 +510,7 @@ describe('NativeMygramClient v1.6', () => {
     });
 
     const command = native.sendCommand.mock.calls[0][1] as string;
-    expect(command).toContain('FACET articles category');
-    expect(command).toContain('QUERY ml');
-    expect(command).toContain('AND python');
-    expect(command).toContain('NOT draft');
-    expect(command).toContain('FILTER status = 1');
-    expect(command).toContain('LIMIT 5');
+    expect(command).toBe('FACET articles category ml AND python NOT draft FILTER status = 1 LIMIT 5');
   });
 
   it('rejects empty FACET column name before sending', async () => {

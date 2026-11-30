@@ -499,7 +499,8 @@ export function parseDocumentResponse(response: string): Document {
  * MygramDB v1.10+ additionally reports `data_initialized` and `readiness`,
  * evaluated from the same inputs as the HTTP health endpoint, so a TCP-only
  * deployment can gate traffic without polling HTTP. Both are left undefined
- * when an older server omits them.
+ * when an older server omits them. v1.13+ adds `readiness_reason` while the
+ * server is not ready.
  *
  * @param {string} response - Raw response (newline-normalized)
  * @returns {ServerInfo} Parsed server info
@@ -526,6 +527,9 @@ export function parseInfoResponse(response: string): ServerInfo {
   }
   if (fields.readiness !== undefined) {
     info.ready = fields.readiness === 'ready';
+  }
+  if (fields.readiness_reason !== undefined) {
+    info.readinessReason = fields.readiness_reason;
   }
   return info;
 }

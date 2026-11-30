@@ -226,7 +226,8 @@ function startsWithOperator(value: string): boolean {
 /**
  * Skip the operands of a FILTER clause the way the server consumes them: a
  * token holding the operator (`col=value`, or `col=` followed by the value) is
- * one or two tokens; otherwise the clause takes `col op value`.
+ * one or two tokens; `col IS NULL` and `col IS NOT NULL` are three and four;
+ * otherwise the clause takes `col op value`.
  *
  * @param pos - Index just after FILTER
  * @returns Index just after the clause's operands
@@ -249,6 +250,16 @@ function skipFilterOperands(tokens: RequestToken[], pos: number): number {
       return pos + 2;
     }
     break;
+  }
+  const keywordAt = (index: number, keyword: string): boolean =>
+    index < tokens.length && !tokens[index].quoted && equalsIgnoreAsciiCase(tokens[index].text, keyword);
+  if (keywordAt(pos + 1, 'IS')) {
+    if (keywordAt(pos + 2, 'NULL')) {
+      return pos + 3;
+    }
+    if (keywordAt(pos + 2, 'NOT') && keywordAt(pos + 3, 'NULL')) {
+      return pos + 4;
+    }
   }
   return pos + 3;
 }

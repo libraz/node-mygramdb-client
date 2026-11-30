@@ -1,5 +1,5 @@
 import { InputValidationError } from './errors.js';
-import type { FilterCondition, FilterOperator, FilterSpec, HighlightOptions } from './types.js';
+import type { FilterOperator, FilterSpec, HighlightOptions, PresenceFilterOperator } from './types.js';
 
 export const DEFAULT_MAX_QUERY_LENGTH = 128;
 
@@ -77,6 +77,23 @@ export function isWireWhitespace(char: string): boolean {
 }
 
 /**
+ * Check whether search text is empty or made only of whitespace the server
+ * tokenizer splits on. Every such code point is in the BMP, so a per-code-unit
+ * check is exact. Mirrors the C++ client's `IsBlank`.
+ *
+ * @param {string} text - Search text
+ * @returns {boolean} True when the text carries nothing to search for
+ */
+export function isBlankQuery(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (!isWireWhitespace(text[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Ensure a value is usable as a single, unquoted identifier in the protocol.
  *
  * Identifiers (table names, primary keys, sort columns, filter keys,
@@ -111,6 +128,26 @@ export function ensureSafeIdentifier(value: string, fieldName: string): string {
 /** Comparison operators the server accepts in a FILTER clause. */
 const FILTER_OPERATORS: readonly FilterOperator[] = ['=', '!=', '<>', '>', '>=', '<', '<='];
 
+/** Presence operators, which take no value token. */
+const PRESENCE_OPERATORS: readonly PresenceFilterOperator[] = ['IS NULL', 'IS NOT NULL'];
+
+/** A validated FILTER condition; `value` is `''` for a presence operator. */
+export interface NormalizedFilter {
+  column: string;
+  op: FilterOperator | PresenceFilterOperator;
+  value: string;
+}
+
+/**
+ * Whether a FILTER operator is `IS NULL` or `IS NOT NULL`.
+ *
+ * @param {string} op - Resolved operator
+ * @returns {boolean} True when the clause carries no value token
+ */
+export function isPresenceOperator(op: string): op is PresenceFilterOperator {
+  return (PRESENCE_OPERATORS as readonly string[]).includes(op);
+}
+
 /**
  * Normalize either accepted {@link FilterSpec} shape into a validated,
  * canonical list of conditions with an explicit operator.
@@ -118,18 +155,19 @@ const FILTER_OPERATORS: readonly FilterOperator[] = ['=', '!=', '<>', '>', '>=',
  * Column names are sent unquoted so they are validated as identifiers (no
  * whitespace); values may contain spaces and are only checked for control
  * characters, since the caller quotes them. An omitted operator becomes `=`,
- * which is what every MygramDB version supports.
+ * which is what every MygramDB version supports. `IS NULL` and `IS NOT NULL`
+ * take no value: an omitted or empty one is accepted, anything else refused.
  *
  * @param {FilterSpec | undefined} filters - Record or array form (undefined yields an empty list)
- * @returns {FilterCondition[]} Validated conditions with a resolved operator
+ * @returns {NormalizedFilter[]} Validated conditions with a resolved operator
  * @throws {InputValidationError} When a column, operator or value is unsafe
  */
-export function normalizeFilters(filters: FilterSpec | undefined): FilterCondition[] {
+export function normalizeFilters(filters: FilterSpec | undefined): NormalizedFilter[] {
   if (filters === undefined) {
     return [];
   }
 
-  const raw: FilterCondition[] = Array.isArray(filters)
+  const raw: Array<{ column: string; op?: string; value?: string }> = Array.isArray(filters)
     ? filters
     : Object.entries(filters).map(([column, spec]) =>
         typeof spec === 'string' ? { column, value: spec } : { column, op: spec.op, value: spec.value }
@@ -139,13 +177,23 @@ export function normalizeFilters(filters: FilterSpec | undefined): FilterConditi
     const { column } = condition;
     ensureSafeIdentifier(column, `filters.${column}.key`);
     const op = condition.op ?? '=';
-    if (!FILTER_OPERATORS.includes(op)) {
+    if (isPresenceOperator(op)) {
+      if (condition.value !== undefined && condition.value !== '') {
+        throw new InputValidationError(`Filter ${column}: IS NULL and IS NOT NULL filters take no value`);
+      }
+      return { column, op, value: '' };
+    }
+    if (!(FILTER_OPERATORS as readonly string[]).includes(op)) {
       throw new InputValidationError(
-        `Invalid filter operator "${op}" for ${column}: must be one of ${FILTER_OPERATORS.join(', ')}`
+        `Invalid filter operator "${op}" for ${column}: must be one of ${[...FILTER_OPERATORS, ...PRESENCE_OPERATORS].join(', ')}`
       );
     }
-    ensureSafeCommandValue(condition.value, `filters.${column}.value`);
-    return { column, op, value: condition.value };
+    const { value } = condition;
+    if (typeof value !== 'string') {
+      throw new InputValidationError(`Filter ${column}: ${op} requires a value`);
+    }
+    ensureSafeCommandValue(value, `filters.${column}.value`);
+    return { column, op: op as FilterOperator, value };
   });
 }
 
@@ -398,7 +446,7 @@ export function ensureSafeStringArray(values: string[], fieldName: string): stri
  * @param {string} query - Base search text
  * @param {string[]} andTerms - Additional AND terms
  * @param {string[]} notTerms - NOT terms
- * @param {FilterCondition[]} filters - Normalized filter conditions
+ * @param {NormalizedFilter[]} filters - Normalized filter conditions
  * @param {string} sortColumn - Sort column if specified
  * @returns {number} Total expression length
  */
@@ -406,7 +454,7 @@ export function calculateQueryExpressionLength(
   query: string,
   andTerms: string[],
   notTerms: string[],
-  filters: FilterCondition[],
+  filters: NormalizedFilter[],
   sortColumn: string
 ): number {
   let { length } = query;
@@ -439,7 +487,7 @@ export function calculateQueryExpressionLength(
  * @param {string} params.query - Search text
  * @param {string[]} params.andTerms - Additional AND terms
  * @param {string[]} params.notTerms - NOT terms
- * @param {FilterCondition[]} params.filters - Normalized filter conditions
+ * @param {NormalizedFilter[]} params.filters - Normalized filter conditions
  * @param {string} params.sortColumn - Sort column
  * @param {number} maxLength - Maximum allowed length (0 disables check)
  * @throws {InputValidationError} When the query exceeds the limit
@@ -455,7 +503,7 @@ export function ensureQueryLengthWithinLimit(
     query: string;
     andTerms: string[];
     notTerms: string[];
-    filters: FilterCondition[];
+    filters: NormalizedFilter[];
     sortColumn: string;
   },
   maxLength: number

@@ -79,7 +79,7 @@ describe('MygramDB v1.9 query mode', () => {
   it('applies the query mode to COUNT and FACET as well', () => {
     expect(buildCountCommand('articles', 'a OR b', { queryMode: 'boolean' }, NO_LIMIT)).toBe('COUNT articles a OR b');
     expect(buildFacetCommand('articles', 'tag', { query: 'a OR b', queryMode: 'boolean' }, NO_LIMIT)).toBe(
-      'FACET articles tag QUERY a OR b'
+      'FACET articles tag a OR b'
     );
   });
 });

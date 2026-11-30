@@ -60,6 +60,8 @@ export type {
   FilterSpec,
   FilterValue,
   HighlightOptions,
+  PresenceFilterCondition,
+  PresenceFilterOperator,
   QueryMode,
   ReplicationState,
   ReplicationStatus,

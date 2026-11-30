@@ -96,6 +96,14 @@ export interface ClientConfig {
 export type FilterOperator = '=' | '!=' | '<>' | '>' | '>=' | '<' | '<=';
 
 /**
+ * Presence operator for a FILTER clause (MygramDB v1.14+). Takes no value.
+ *
+ * `IS NULL` matches rows that store no value for the column, including values
+ * that could not be converted at ingest; `IS NOT NULL` matches the rest.
+ */
+export type PresenceFilterOperator = 'IS NULL' | 'IS NOT NULL';
+
+/**
  * A single FILTER condition with an explicit comparison operator.
  *
  * Use the array form of {@link SearchOptions.filters} when the same column
@@ -120,20 +128,39 @@ export interface FilterCondition {
 }
 
 /**
- * Value side of the record form of {@link SearchOptions.filters}: either a bare
- * string (equality) or an operator/value pair.
+ * A presence condition (MygramDB v1.14+): `FILTER <column> IS NULL` or
+ * `IS NOT NULL`. It sends no value; any `value` other than `''` is refused
+ * before sending.
+ *
+ * @example
+ * ```typescript
+ * filters: [{ column: 'deleted_at', op: 'IS NULL' }]
+ * ```
  */
-export type FilterValue = string | { op: FilterOperator; value: string };
+export interface PresenceFilterCondition {
+  /** Filter column name */
+  column: string;
+  /** Presence operator */
+  op: PresenceFilterOperator;
+  /** Must be omitted or empty */
+  value?: '';
+}
+
+/**
+ * Value side of the record form of {@link SearchOptions.filters}: a bare
+ * string (equality), an operator/value pair, or a presence operator.
+ */
+export type FilterValue = string | { op: FilterOperator; value: string } | { op: PresenceFilterOperator; value?: '' };
 
 /**
  * FILTER clauses, in either of two shapes.
  *
  * - A record keyed by column: `{ status: 'active', price: { op: '>=', value: '100' } }`.
  *   Concise, but holds at most one condition per column.
- * - An array of {@link FilterCondition}: required when a column carries two
- *   conditions, such as a range.
+ * - An array of {@link FilterCondition} and {@link PresenceFilterCondition}:
+ *   required when a column carries two conditions, such as a range.
  */
-export type FilterSpec = Record<string, FilterValue> | FilterCondition[];
+export type FilterSpec = Record<string, FilterValue> | Array<FilterCondition | PresenceFilterCondition>;
 
 /**
  * How the server should interpret the search text (MygramDB v1.9+).
@@ -142,11 +169,18 @@ export type FilterSpec = Record<string, FilterValue> | FilterCondition[];
  *   `OR` and `NOT` are quoted so they match as ordinary terms.
  * - `boolean` — the text is an expression. `AND`/`OR`/`NOT` and parentheses are
  *   interpreted by the server's expression parser.
+ * - `matchAll` (MygramDB v1.14+) — no search text is sent. The query covers
+ *   every indexed row narrowed by the filters, with rows matching a NOT term
+ *   removed, and AND terms act as the search terms. The query must be `''`.
+ *   Highlight, fuzzy and a `_score` sort need search text and are refused.
+ *
+ * In `literal` and `boolean` modes a query that is empty or only whitespace
+ * is refused before sending; list rows with `matchAll` instead.
  *
  * Literal is the default on every surface, so `alpha AND beta` keeps its
  * meaning when an application moves between the TCP, HTTP and typed clients.
  */
-export type QueryMode = 'literal' | 'boolean';
+export type QueryMode = 'literal' | 'boolean' | 'matchAll';
 
 /**
  * Search result document
@@ -265,6 +299,12 @@ export interface ServerInfo {
    * does not report it.
    */
   ready?: boolean;
+  /**
+   * Why the server is not ready (MygramDB v1.13+), such as
+   * `Initial load is in progress`. Undefined when the server is ready or does
+   * not report it.
+   */
+  readinessReason?: string;
 }
 
 /**
@@ -370,7 +410,8 @@ export interface SearchOptions {
    * Set `boolean` to combine an expression such as `alpha AND (xqz OR jkv)`
    * with the typed clauses below — filters, sorting, fuzzy matching and
    * highlighting. {@link MygramClient.searchRaw} remains the compact
-   * expression-only entry point that takes no such clauses.
+   * expression-only entry point that takes no such clauses. Set `matchAll`
+   * with an empty `query` to list rows without search text (MygramDB v1.14+).
    */
   queryMode?: QueryMode;
   /** Maximum number of results to return */
@@ -384,7 +425,8 @@ export interface SearchOptions {
   /**
    * FILTER conditions. A plain `{ column: value }` record filters on equality;
    * pass `{ op, value }` or the {@link FilterCondition} array form to use the
-   * comparison operators added in MygramDB v1.9.
+   * comparison operators added in MygramDB v1.9, or a presence operator
+   * (MygramDB v1.14+).
    */
   filters?: FilterSpec;
   /**
@@ -439,6 +481,8 @@ export interface SearchRawOptions {
 export interface CountOptions {
   /**
    * How the server interprets `query` (MygramDB v1.9+). Defaults to `literal`.
+   * Set `matchAll` with an empty `query` to count rows without search text
+   * (MygramDB v1.14+).
    */
   queryMode?: QueryMode;
   /** Additional required terms (AND) */
@@ -448,7 +492,8 @@ export interface CountOptions {
   /**
    * FILTER conditions. A plain `{ column: value }` record filters on equality;
    * pass `{ op, value }` or the {@link FilterCondition} array form to use the
-   * comparison operators added in MygramDB v1.9.
+   * comparison operators added in MygramDB v1.9, or a presence operator
+   * (MygramDB v1.14+).
    */
   filters?: FilterSpec;
 }
@@ -491,15 +536,17 @@ export interface DumpStatus {
 /**
  * FACET options (MygramDB v1.6+).
  *
- * When `query` is empty, FACET returns the distinct values across the
- * entire table. When `query` is provided, the aggregation is scoped to
- * the matching documents (with optional AND/NOT/FILTER refinements).
+ * When `query` is empty, no search text is sent and the aggregation covers
+ * every indexed row narrowed by the AND/NOT/FILTER refinements. When `query`
+ * is provided, it is scoped to the matching documents as well. A query made
+ * only of whitespace is refused before sending.
  */
 export interface FacetOptions {
   /** Optional query to scope aggregation to matching documents */
   query?: string;
   /**
    * How the server interprets `query` (MygramDB v1.9+). Defaults to `literal`.
+   * `matchAll` requires an empty `query`.
    */
   queryMode?: QueryMode;
   /** Additional required terms (AND) */
@@ -509,7 +556,8 @@ export interface FacetOptions {
   /**
    * FILTER conditions. A plain `{ column: value }` record filters on equality;
    * pass `{ op, value }` or the {@link FilterCondition} array form to use the
-   * comparison operators added in MygramDB v1.9.
+   * comparison operators added in MygramDB v1.9, or a presence operator
+   * (MygramDB v1.14+).
    */
   filters?: FilterSpec;
   /** Maximum number of facet values to return (0 = no limit) */

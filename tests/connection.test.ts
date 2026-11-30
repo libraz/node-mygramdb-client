@@ -456,30 +456,21 @@ describe('empty query escaping', () => {
     vi.restoreAllMocks();
   });
 
-  it('quotes empty SEARCH query as "" so the server sees a well-formed token', async () => {
+  // The server answers `SEARCH t ""` with ERROR 3000, so the client refuses it.
+  it('refuses an empty SEARCH query before sending', async () => {
     const { client, socket } = createConnectedClient();
     await client.connect();
 
-    const promise = client.search('articles', '', { limit: 10 });
-    const command = (socket.write as MockInstance).mock.calls[0][0] as string;
-
-    expect(command).toContain('SEARCH articles ""');
-
-    socket.emit('data', 'OK RESULTS 0\r\n');
-    await promise;
+    await expect(client.search('articles', '', { limit: 10 })).rejects.toThrow(InputValidationError);
+    expect((socket.write as MockInstance).mock.calls).toHaveLength(0);
   });
 
-  it('quotes empty COUNT query as ""', async () => {
+  it('refuses an empty COUNT query before sending', async () => {
     const { client, socket } = createConnectedClient();
     await client.connect();
 
-    const promise = client.count('articles', '');
-    const command = (socket.write as MockInstance).mock.calls[0][0] as string;
-
-    expect(command).toContain('COUNT articles ""');
-
-    socket.emit('data', 'OK COUNT 0\r\n');
-    await promise;
+    await expect(client.count('articles', '')).rejects.toThrow(InputValidationError);
+    expect((socket.write as MockInstance).mock.calls).toHaveLength(0);
   });
 
   it('passes non-empty queries through unchanged', async () => {
