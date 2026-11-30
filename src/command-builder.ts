@@ -165,7 +165,8 @@ export function buildSearchCommand(
       andTerms,
       notTerms,
       filters: safeFilters,
-      sortColumn: safeSortColumn
+      sortColumn: safeSortColumn,
+      highlight
     },
     maxQueryLength
   );

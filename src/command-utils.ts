@@ -436,11 +436,30 @@ export function ensureSafeStringArray(values: string[], fieldName: string): stri
   return values;
 }
 
+/** Tags the server substitutes when a HIGHLIGHT clause names none; they still count. */
+const DEFAULT_HIGHLIGHT_OPEN_TAG = '<em>';
+const DEFAULT_HIGHLIGHT_CLOSE_TAG = '</em>';
+
+/**
+ * Count Unicode code points, the unit the server measures max_query_length in.
+ *
+ * @param {string} text - Text to measure
+ * @returns {number} Number of code points
+ */
+function countCodePoints(text: string): number {
+  let count = 0;
+  for (const _ of text) {
+    count += 1;
+  }
+  return count;
+}
+
 /**
  * Calculate the query expression length using the same logic as the server.
  *
- * The server counts the search text, every AND/NOT term, each filter's column
- * and value, and the sort column. Filter operators and clause keywords are not
+ * The server counts, in code points, the search text, every AND/NOT term, each
+ * filter's column and value, the sort column and the highlight tags (the
+ * defaults when none are set). Filter operators and clause keywords are not
  * counted, so `>=` costs the same as `=`.
  *
  * @param {string} query - Base search text
@@ -448,6 +467,7 @@ export function ensureSafeStringArray(values: string[], fieldName: string): stri
  * @param {string[]} notTerms - NOT terms
  * @param {NormalizedFilter[]} filters - Normalized filter conditions
  * @param {string} sortColumn - Sort column if specified
+ * @param {HighlightOptions} [highlight] - Highlight options when HIGHLIGHT is sent
  * @returns {number} Total expression length
  */
 export function calculateQueryExpressionLength(
@@ -455,13 +475,14 @@ export function calculateQueryExpressionLength(
   andTerms: string[],
   notTerms: string[],
   filters: NormalizedFilter[],
-  sortColumn: string
+  sortColumn: string,
+  highlight?: HighlightOptions
 ): number {
-  let { length } = query;
+  let length = countCodePoints(query);
 
   const accumulateTerms = (terms: string[]): void => {
     terms.forEach((term) => {
-      length += term.length;
+      length += countCodePoints(term);
     });
   };
 
@@ -469,12 +490,18 @@ export function calculateQueryExpressionLength(
   accumulateTerms(notTerms);
 
   filters.forEach(({ column, value }) => {
-    length += column.length;
-    length += value.length;
+    length += countCodePoints(column);
+    length += countCodePoints(value);
   });
 
   if (sortColumn) {
-    length += sortColumn.length;
+    length += countCodePoints(sortColumn);
+  }
+
+  if (highlight) {
+    length += highlight.openTag
+      ? countCodePoints(highlight.openTag) + countCodePoints(highlight.closeTag ?? '')
+      : countCodePoints(DEFAULT_HIGHLIGHT_OPEN_TAG) + countCodePoints(DEFAULT_HIGHLIGHT_CLOSE_TAG);
   }
 
   return length;
@@ -489,6 +516,7 @@ export function calculateQueryExpressionLength(
  * @param {string[]} params.notTerms - NOT terms
  * @param {NormalizedFilter[]} params.filters - Normalized filter conditions
  * @param {string} params.sortColumn - Sort column
+ * @param {HighlightOptions} [params.highlight] - Highlight options when HIGHLIGHT is sent
  * @param {number} maxLength - Maximum allowed length (0 disables check)
  * @throws {InputValidationError} When the query exceeds the limit
  */
@@ -498,13 +526,15 @@ export function ensureQueryLengthWithinLimit(
     andTerms,
     notTerms,
     filters,
-    sortColumn
+    sortColumn,
+    highlight
   }: {
     query: string;
     andTerms: string[];
     notTerms: string[];
     filters: NormalizedFilter[];
     sortColumn: string;
+    highlight?: HighlightOptions;
   },
   maxLength: number
 ): void {
@@ -512,7 +542,7 @@ export function ensureQueryLengthWithinLimit(
     return;
   }
 
-  const expressionLength = calculateQueryExpressionLength(query, andTerms, notTerms, filters, sortColumn);
+  const expressionLength = calculateQueryExpressionLength(query, andTerms, notTerms, filters, sortColumn, highlight);
   if (expressionLength > maxLength) {
     throw new InputValidationError(
       `Query expression length (${expressionLength}) exceeds maximum allowed length of ${maxLength} characters.`

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildSearchCommand } from '../src/command-builder';
 import {
   calculateQueryExpressionLength,
   ensureQueryLengthWithinLimit,
@@ -178,5 +179,25 @@ describe('command utils', () => {
       expect(escapeQueryString('a　b', 'query')).toBe('"a　b"');
       expect(quoteCommandArgument('a　b', 'value')).toBe('"a　b"');
     });
+  });
+});
+
+// The server counts max_query_length in code points and includes the HIGHLIGHT
+// tags, using <em> / </em> (9 code points) when the clause names none.
+describe('query length counting', () => {
+  it('counts code points, not UTF-16 units', () => {
+    expect(() => buildSearchCommand('t', '\u{1F600}\u{1F600}', {}, 2)).not.toThrow();
+    expect(() => buildSearchCommand('t', '\u{1F600}\u{1F600}\u{1F600}', {}, 2)).toThrow(InputValidationError);
+  });
+
+  it('counts the default highlight tags', () => {
+    expect(() => buildSearchCommand('t', 'go', { highlight: {} }, 10)).toThrow(InputValidationError);
+    expect(() => buildSearchCommand('t', 'go', { highlight: {} }, 11)).not.toThrow();
+  });
+
+  it('counts custom highlight tags', () => {
+    const highlight = { openTag: '<b>', closeTag: '</b>' };
+    expect(() => buildSearchCommand('t', 'go', { highlight }, 8)).toThrow(InputValidationError);
+    expect(() => buildSearchCommand('t', 'go', { highlight }, 9)).not.toThrow();
   });
 });
