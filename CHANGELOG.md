@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-30
+
 Tracks MygramDB **v1.14.0** and the client-facing changes of v1.13.0. Queries
 without search text, the `matchAll` query mode and presence filters need a
 v1.14.0 server; `readinessReason` needs v1.13.0. The e2e docker stack defaults
@@ -46,10 +48,10 @@ to the `1.14.0` server image.
 
 ### Testing
 
-- The docker e2e stack defaults to the MygramDB 1.14.0 image, which is not
-  published yet; until it is, set `MYGRAMDB_IMAGE` to a local build. The image
-  reference, `MYGRAM_PORT` and `MYGRAM_HTTP_PORT` are taken from the
-  environment under the same names in every MygramDB client, and the server ports are published on
+- The docker e2e stack defaults to the MygramDB 1.14.0 image; set
+  `MYGRAMDB_IMAGE` to run it against a local build. The image reference,
+  `MYGRAM_PORT` and `MYGRAM_HTTP_PORT` are taken from the environment under the
+  same names in every MygramDB client, and the server ports are published on
   loopback only
 - The e2e suite is opt-in: `tests/e2e.test.ts` runs only with `MYGRAM_E2E=1` or
   `MYGRAM_E2E_SEEDED=1` (set by `tests/docker/run-e2e.sh`), so `yarn test:e2e`
@@ -512,7 +514,8 @@ existing single-database, single-token usage produces byte-identical commands.
 - Input validation and error handling
 - TypeScript type definitions
 
-[Unreleased]: https://github.com/libraz/node-mygramdb-client/compare/v1.7.1...HEAD
+[Unreleased]: https://github.com/libraz/node-mygramdb-client/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/libraz/node-mygramdb-client/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/libraz/node-mygramdb-client/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/libraz/node-mygramdb-client/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/libraz/node-mygramdb-client/compare/v1.5.0...v1.6.0
