@@ -389,7 +389,7 @@ function runClientTests(clientName: string, createClient: () => TestClient): voi
         }
       });
 
-      it('should round-trip a scoped FACET (QUERY + LIMIT)', async () => {
+      it('should round-trip a scoped FACET (search text + LIMIT)', async () => {
         const info = await client.info();
         if (info.tables.length === 0) return;
         const table = info.tables[0];
@@ -401,6 +401,48 @@ function runClientTests(clientName: string, createClient: () => TestClient): voi
         } catch (err) {
           expect(err).toBeInstanceOf(ProtocolError);
         }
+      });
+    });
+
+    describe('queries without search text (MygramDB v1.14+)', () => {
+      it('lists and counts every row in match-all mode', async () => {
+        const info = await client.info();
+        if (info.tables.length === 0) return;
+        const table = info.tables[0];
+
+        const total = await client.count(table, '', { queryMode: 'matchAll' });
+        const page = await client.search(table, '', { queryMode: 'matchAll', limit: 5 });
+
+        expect(page.totalCount).toBe(total.count);
+        expect(page.results.length).toBe(Math.min(5, total.count));
+      });
+
+      it('splits the rows between IS NULL and IS NOT NULL', async () => {
+        const info = await client.info();
+        if (info.tables.length === 0) return;
+        const table = info.tables[0];
+
+        const total = await client.count(table, '', { queryMode: 'matchAll' });
+        const isNull = await client.count(table, '', {
+          queryMode: 'matchAll',
+          filters: [{ column: 'status', op: 'IS NULL' }]
+        });
+        const isNotNull = await client.count(table, '', {
+          queryMode: 'matchAll',
+          filters: [{ column: 'status', op: 'IS NOT NULL' }]
+        });
+
+        expect(isNull.count + isNotNull.count).toBe(total.count);
+      });
+
+      it('facets the rows a filter leaves without search text', async () => {
+        const info = await client.info();
+        if (info.tables.length === 0) return;
+        const table = info.tables[0];
+
+        const resp = await client.facet(table, 'status', { filters: [{ column: 'status', op: 'IS NOT NULL' }] });
+
+        expect(Array.isArray(resp.results)).toBe(true);
       });
     });
 
