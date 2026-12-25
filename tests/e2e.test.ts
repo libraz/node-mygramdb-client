@@ -1091,6 +1091,18 @@ describe('Integration Tests', async () => {
         });
       });
 
+      it('highlights rows narrowed by IS NOT NULL, and stays in step', async () => {
+        await withConnectedClient(async (client) => {
+          const res = await client.search(TABLE, 'python', {
+            filters: [{ column: 'status', op: 'IS NOT NULL' }],
+            highlight: {}
+          });
+          expect(res.results.length).toBeGreaterThan(0);
+          for (const row of res.results) expect(row.snippet).toContain('<em>');
+          expect((await client.count(TABLE, 'python')).count).toBe(res.totalCount);
+        });
+      });
+
       it('facets a filtered row set without search text', async () => {
         await withConnectedClient(async (client) => {
           const resp = await client.facet(TABLE, 'category', { filters: { status: '1' } });
