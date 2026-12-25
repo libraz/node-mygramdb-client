@@ -664,7 +664,9 @@ async sync(table: string): Promise<string>
 ```
 
 テーブルのオンデマンド全リロードを開始します（`SYNC <table>`）。bare または
-`database.table` 形式を受け付け、サーバーの確認応答で解決します。
+`database.table` 形式を受け付け、サーバーの確認応答で解決します。`STATUS` または
+`STOP` という名前のテーブルは、サーバーがサブコマンドとして読むため修飾なしでは
+拒否されます。データベース名を付けてください。
 
 ### syncStatus()
 
@@ -825,6 +827,10 @@ interface ClientConfig {
 
 `maxResponseBytes` を超えたレスポンスフレームは信頼も再同期もできないため、
 クライアントは接続を閉じ、保留中のコマンドを `ProtocolError` で失敗させます。
+
+コマンドがタイムアウトしたときも接続を閉じます。遅れて届いた応答が次のコマンドの
+応答として読まれるのを防ぐためです。プールと `autoReconnect` は次のコマンドで
+再接続します。それ以外では `connect()` を呼び直してください。
 
 ### SearchOptions
 

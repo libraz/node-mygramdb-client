@@ -184,7 +184,9 @@ The result is always a MygramDB boolean expression, never web syntax passed
 through: `+` and `-` are resolved into `AND` and `AND NOT`, and an expression
 with an OR outside every parenthesis becomes one group, because implicit AND
 binds tighter than OR: `a OR b c` means `a OR (b c)`, exactly what the
-parenthesized form `(a OR b c)` means to the server. Pass the result to
+parenthesized form `(a OR b c)` means to the server. Such an expression may
+open with a prefix (`-a OR b` becomes `(NOT a OR b)`); a prefix that no term
+follows is an error. Pass the result to
 [`searchRaw()`](./api-reference.md#searchraw), or to `search()` with
 `queryMode: 'boolean'`.
 

@@ -182,7 +182,8 @@ convertSearchExpression('golang python OR ruby');
 ありません。`+` と `-` は `AND` と `AND NOT` に解決され、括弧の外に OR を含む式は
 全体が 1 つのグループになります。暗黙の AND は OR より強く結合するため、
 `a OR b c` は `a OR (b c)` を意味し、括弧付きの `(a OR b c)` がサーバー側で
-意味するものと同じです。結果は
+意味するものと同じです。OR を含む式は `+` や `-` で始められ（`-a OR b` は
+`(NOT a OR b)` になります）、後ろに語のない `+` や `-` はエラーです。結果は
 [`searchRaw()`](./api-reference.md#searchraw)、または `queryMode: 'boolean'` を
 指定した `search()` に渡してください。
 

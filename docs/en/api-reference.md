@@ -697,7 +697,9 @@ async sync(table: string): Promise<string>
 ```
 
 Starts an on-demand full reload of a table (`SYNC <table>`). Accepts a bare or
-`database.table` identity. Resolves with the server acknowledgement.
+`database.table` identity. Resolves with the server acknowledgement. A bare table
+named `STATUS` or `STOP` is refused, because the server reads either word as a
+subcommand; qualify it with its database.
 
 ### syncStatus()
 
@@ -866,6 +868,10 @@ for their sake would slow down failure detection on ordinary queries.
 A response frame that grows past `maxResponseBytes` cannot be trusted or
 resynchronized, so the client closes the connection and rejects the pending
 command with a `ProtocolError`.
+
+A command that times out closes the connection too, because its late reply would
+otherwise be read as the answer to the next command. A pool or `autoReconnect`
+reconnects on the next command; otherwise call `connect()` again.
 
 ### SearchOptions
 
