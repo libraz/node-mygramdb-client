@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-26
+
+Tracks MygramDB **v1.15.0**, which adds no command or option; the fixes below
+bring the client in line with it. The e2e docker stack defaults to the `1.15.0`
+server image.
+
+### Changed
+
+- **`sync()` refuses a bare table named `STATUS` or `STOP`.** The server reads
+  either word as a subcommand, so `SYNC STOP` cancelled every running sync.
+
+### Fixed
+
+- **A command that times out closes the connection**, in both transports. Its
+  late reply used to be read as the answer to the next command. A pool or
+  `autoReconnect` reconnects by itself; otherwise call `connect()` again.
+- **`DUMP LOAD`, `DUMP SAVE`, `DUMP VERIFY` and `OPTIMIZE` run up to their own
+  deadline** in the JavaScript transport. The connection used to close after the
+  ordinary `timeout`.
+- **A sort column named `BY`, `ASC` or `DESC`** is quoted; the server read it as
+  a `SORT` keyword.
+- **Highlighted searches with a quoted sort keyword, or a term such as `main()`
+  after `AND`**, are read to the right end of the reply. The native transport
+  also misread `IS NOT NULL` filters.
+- **An expression with a top-level `OR` may start with `+` or `-`**
+  (`-a OR b` is `(NOT a OR b)`). A prefix that no term follows is an error there
+  instead of being dropped.
+
 ## [1.8.0] - 2026-11-30
 
 Tracks MygramDB **v1.14.0** and the client-facing changes of v1.13.0. Queries
@@ -514,7 +542,8 @@ existing single-database, single-token usage produces byte-identical commands.
 - Input validation and error handling
 - TypeScript type definitions
 
-[Unreleased]: https://github.com/libraz/node-mygramdb-client/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/libraz/node-mygramdb-client/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/libraz/node-mygramdb-client/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/libraz/node-mygramdb-client/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/libraz/node-mygramdb-client/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/libraz/node-mygramdb-client/compare/v1.6.0...v1.7.0
