@@ -169,9 +169,9 @@ function parenDelta(text: string): number {
 
 /**
  * Find where the server ends a SEARCH's search text. The text is a Boolean
- * expression when it opens with `NOT`, or when a top-level `OR`, or a
- * parenthesized group after a top-level `AND`/`NOT`, comes before the first
- * clause keyword. A Boolean expression ends only at a top-level non-expression
+ * expression when it opens with `NOT`, or when a top-level `OR`, or a token
+ * opening a parenthesized group after a top-level `AND`/`NOT`, comes before the
+ * first clause keyword. A Boolean expression ends only at a top-level non-expression
  * clause keyword; a flat one also at `AND`, `OR` or `NOT`. Quoted tokens are
  * never keywords and their parentheses never count.
  *
@@ -187,7 +187,7 @@ function skipSearchText(tokens: RequestToken[], start: number): number {
     if (tokens[i].quoted) {
       continue;
     }
-    if (depth === 0 && seenOperator && text.includes('(')) {
+    if (depth === 0 && seenOperator && text.startsWith('(')) {
       booleanExpression = true;
     }
     depth += parenDelta(text);
@@ -264,10 +264,13 @@ function skipFilterOperands(tokens: RequestToken[], pos: number): number {
   return pos + 3;
 }
 
-/** Skip the operands of a SORT clause: `[BY] col [ASC|DESC]` or `[BY] ASC|DESC`. */
+/**
+ * Skip the operands of a SORT clause: `[BY] col [ASC|DESC]` or `[BY] ASC|DESC`.
+ * A quoted BY, ASC or DESC names a column.
+ */
 function skipSortOperands(tokens: RequestToken[], start: number): number {
   const tokenIs = (index: number, word: string): boolean =>
-    index < tokens.length && equalsIgnoreAsciiCase(decodeRequestToken(tokens[index]), word);
+    index < tokens.length && !tokens[index].quoted && equalsIgnoreAsciiCase(tokens[index].text, word);
   const isOrder = (index: number): boolean => tokenIs(index, 'ASC') || tokenIs(index, 'DESC');
   let pos = start;
   if (tokenIs(pos, 'BY')) {

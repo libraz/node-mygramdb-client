@@ -175,7 +175,7 @@ export function buildSearchCommand(
   appendTermsAndFilters(parts, andTerms, notTerms, safeFilters);
 
   if (safeSortColumn) {
-    parts.push('SORT', safeSortColumn, sortDesc ? 'DESC' : 'ASC');
+    parts.push('SORT', sortColumnToWire(safeSortColumn), sortDesc ? 'DESC' : 'ASC');
   } else if (!sortDesc) {
     // Ascending primary-key order must be requested explicitly; descending is
     // the server default and needs no clause. Mirrors the C++ client.
@@ -409,14 +409,29 @@ export function buildShowVariablesCommand(likePattern?: string): string {
 }
 
 /**
+ * Quote a column named BY, ASC or DESC, which the server reads as a SORT
+ * keyword when bare; every other identifier goes bare.
+ */
+function sortColumnToWire(column: string): string {
+  return /^(?:BY|ASC|DESC)$/i.test(column) ? `"${column}"` : column;
+}
+
+/**
  * Build a `SYNC <table>` command line (MygramDB v1.7+).
+ *
+ * The server reads STATUS and STOP as SYNC subcommands, so a bare table of
+ * either name is refused: `SYNC STOP` would cancel every running sync.
  *
  * @param {string} table - Table name (bare or `database.table`)
  * @returns {string} Wire command (no trailing CRLF)
- * @throws {InputValidationError} When the table name is empty/unsafe
+ * @throws {InputValidationError} When the table name is empty/unsafe or a SYNC subcommand
  */
 export function buildSyncCommand(table: string): string {
-  return `SYNC ${ensureSafeIdentifier(table, 'table')}`;
+  const safeTable = ensureSafeIdentifier(table, 'table');
+  if (/^(?:STATUS|STOP)$/i.test(safeTable)) {
+    throw new InputValidationError(`Table name "${safeTable}" is a SYNC subcommand; qualify it as database.table`);
+  }
+  return `SYNC ${safeTable}`;
 }
 
 /**

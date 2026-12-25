@@ -140,9 +140,12 @@ export class NativeMygramClient {
    * @throws {ServerError} When the server rejects the administrative token
    */
   async connect(): Promise<void> {
-    if (this.connected) {
+    if (this.connected && this.isConnected()) {
       return;
     }
+    // The addon closes its socket when a command ends without a whole reply;
+    // release that handle before opening a new one.
+    this.disconnect();
 
     try {
       this.clientHandle = this.native.createClient({

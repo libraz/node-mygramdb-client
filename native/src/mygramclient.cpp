@@ -260,7 +260,7 @@ class MygramClient::Impl {
     return {};
   }
 
-  void Disconnect() {
+  void Disconnect() const {
     if (sock_ >= 0) {
       close(sock_);
       sock_ = -1;
@@ -306,10 +306,35 @@ class MygramClient::Impl {
     // (macOS, set in Connect()) keep a send() on a peer-reset connection from
     // raising SIGPIPE and killing the embedding Node process.
     std::string msg = command + "\r\n";
-    ssize_t sent = send(sock_, msg.c_str(), msg.length(), kSendFlags);
-    if (sent < 0) {
-      return MakeUnexpected(
-          MakeError(ErrorCode::kClientCommandFailed, std::string("Failed to send command: ") + strerror(errno)));
+
+    // Once bytes may be on the wire, any exit without a whole reply (an
+    // exception included) would leave the rest of it for the next command.
+    struct DisconnectUnlessComplete {
+      const Impl* impl;
+      bool complete = false;
+      explicit DisconnectUnlessComplete(const Impl* owner) : impl(owner) {}
+      ~DisconnectUnlessComplete() {
+        if (!complete) {
+          impl->Disconnect();
+        }
+      }
+      DisconnectUnlessComplete(const DisconnectUnlessComplete&) = delete;
+      DisconnectUnlessComplete& operator=(const DisconnectUnlessComplete&) = delete;
+      DisconnectUnlessComplete(DisconnectUnlessComplete&&) = delete;
+      DisconnectUnlessComplete& operator=(DisconnectUnlessComplete&&) = delete;
+    } exchange(this);
+
+    size_t total_sent = 0;
+    while (total_sent < msg.size()) {
+      ssize_t sent = send(sock_, msg.c_str() + total_sent, msg.size() - total_sent, kSendFlags);
+      if (sent < 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return MakeUnexpected(
+            MakeError(ErrorCode::kClientCommandFailed, std::string("Failed to send command: ") + strerror(errno)));
+      }
+      total_sent += static_cast<size_t>(sent);
     }
 
     // The reply framing depends on the command text (SEARCH/COUNT with
@@ -327,6 +352,9 @@ class MygramClient::Impl {
         if (received == 0) {
           return MakeUnexpected(MakeError(ErrorCode::kClientConnectionClosed, "Connection closed by server"));
         }
+        if (errno == EINTR) {
+          continue;
+        }
         return MakeUnexpected(
             MakeError(ErrorCode::kClientCommandFailed, std::string("Failed to receive response: ") + strerror(errno)));
       }
@@ -334,6 +362,7 @@ class MygramClient::Impl {
       response.append(buffer.data(), static_cast<size_t>(received));
 
       if (detail::IsResponseComplete(response, frame)) {
+        exchange.complete = true;
         break;
       }
     }
@@ -856,7 +885,7 @@ class MygramClient::Impl {
 
  private:
   ClientConfig config_;
-  int sock_{-1};
+  mutable int sock_{-1};
   // Mirrors the server's per-connection DEBUG ON/OFF flag so SendCommand
   // knows a SEARCH/COUNT reply will carry a trailing debug block before any
   // bytes of it have arrived. Reset on Disconnect() since the flag does not

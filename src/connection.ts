@@ -211,6 +211,7 @@ export class Connection {
       });
 
       socket.on('data', (data: string | Buffer) => {
+        if (this.socket !== socket) return;
         const chunk = typeof data === 'string' ? data : data.toString('utf8');
         this.handleData(chunk);
       });
@@ -218,28 +219,34 @@ export class Connection {
       socket.on('error', (err: Error) => {
         // Always mark the transport as down so callers see isConnected()
         // === false even if the error fires after the handshake completed.
-        this.connected = false;
+        const current = this.socket === socket;
+        if (current) this.connected = false;
         finishHandshake(() => {
           reject(new ConnectionError(err.message));
         });
+        if (!current) return;
         // After the initial handshake, report errors to the in-flight
         // command and any queued commands.
         this.failPending(new ConnectionError(err.message));
       });
 
       socket.on('timeout', () => {
-        // Idle timeout from the socket - treat the in-flight command as
-        // timed out and tear down (matches existing behaviour).
+        // A long operation waits in silence for longer than the idle timeout;
+        // its own deadline bounds it.
+        const longOperation = (this.inflight?.timeout ?? 0) > this.config.timeout;
+        if (this.socket !== socket || longOperation) return;
         this.failPending(new TimeoutError('Request timeout'));
         this.disconnect();
       });
 
       socket.on('close', () => {
-        this.connected = false;
-        this.debugMode = false;
         finishHandshake(() => {
           reject(new ConnectionError('Connection closed'));
         });
+        // A dropped socket closes after its replacement may already be in use.
+        if (this.socket !== socket) return;
+        this.connected = false;
+        this.debugMode = false;
         this.failPending(new ConnectionError('Connection closed'));
       });
 
@@ -256,6 +263,7 @@ export class Connection {
         // events don't surface to callers.
         socket.destroy();
         this.socket = null;
+        this.failPending(new TimeoutError('Connect timeout'));
       }, this.config.connectTimeout);
 
       if (this.config.socketPath) {
@@ -272,17 +280,25 @@ export class Connection {
    * @returns {void}
    */
   disconnect(): void {
+    this.dropSocket();
+    // Never leave the dispatcher parked behind an authentication that can no
+    // longer complete.
+    this.authPending = false;
+    this.failPending(new ConnectionError('Connection closed'));
+  }
+
+  /**
+   * Close the socket without settling any command. Used whenever a command ends
+   * without its whole reply, since the rest of that reply would otherwise be
+   * read as the answer to the next command.
+   */
+  private dropSocket(): void {
     const socket = this.socket;
     this.socket = null;
     this.connected = false;
     this.debugMode = false;
-    // Never leave the dispatcher parked behind an authentication that can no
-    // longer complete.
-    this.authPending = false;
-    if (socket) {
-      socket.destroy();
-    }
-    this.failPending(new ConnectionError('Connection closed'));
+    this.responseBuffer = '';
+    socket?.destroy();
   }
 
   /**
@@ -411,6 +427,7 @@ export class Connection {
       this.inflightTimeout = null;
       const pending = this.inflight;
       this.inflight = null;
+      this.dropSocket();
       if (pending) {
         pending.reject(new TimeoutError('Command timeout'));
       }
@@ -435,14 +452,8 @@ export class Connection {
       const overflow = new ProtocolError(
         `Response exceeds maxResponseBytes (${this.config.maxResponseBytes} bytes); connection closed`
       );
-      this.responseBuffer = '';
-      const socket = this.socket;
-      this.socket = null;
-      this.connected = false;
+      this.dropSocket();
       this.authPending = false;
-      if (socket) {
-        socket.destroy();
-      }
       this.failPending(overflow);
       return;
     }

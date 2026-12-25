@@ -301,24 +301,30 @@ export function parseSearchExpression(expression: string): SearchExpression {
     let out = '';
     let previous: TokenType = TokenType.EOF;
     let pendingNot = false;
+    let pendingPrefix = false;
+    const danglingPrefix = (position: number): Error =>
+      new Error(`Expected term after '+' or '-' at position ${position}`);
     while (peek().type !== TokenType.EOF) {
       const token = peek();
       switch (token.type) {
         case TokenType.OR:
+          if (pendingPrefix) {
+            throw danglingPrefix(token.position);
+          }
           if (previous === TokenType.EOF || previous === TokenType.OR) {
             throw new Error(`Unexpected 'OR' operator at position ${token.position}`);
           }
-          pendingNot = false;
           out += ' OR ';
           previous = TokenType.OR;
           index += 1;
           break;
         case TokenType.PLUS:
         case TokenType.MINUS:
-          if (previous === TokenType.EOF || previous === TokenType.OR) {
+          if (previous === TokenType.OR) {
             throw new Error(`Expected term next to 'OR' at position ${token.position}`);
           }
           pendingNot = token.type === TokenType.MINUS;
+          pendingPrefix = true;
           index += 1;
           break;
         case TokenType.RPAREN:
@@ -335,11 +341,15 @@ export function parseSearchExpression(expression: string): SearchExpression {
             out += 'NOT ';
             pendingNot = false;
           }
+          pendingPrefix = false;
           out += operand;
           previous = isGroup ? TokenType.RPAREN : token.type;
           break;
         }
       }
+    }
+    if (pendingPrefix) {
+      throw danglingPrefix(peek().position);
     }
     if (previous === TokenType.OR) {
       throw new Error(`Expected term after 'OR' at position ${peek().position}`);
